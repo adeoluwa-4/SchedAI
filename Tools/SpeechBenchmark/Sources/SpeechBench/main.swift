@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import Speech
 import WhisperKit
 
@@ -10,6 +11,8 @@ struct Observation: Encodable {
     let transcript: String?
     let seconds: Double?
     let error: String?
+    var errorDomain: String? = nil
+    var errorCode: Int? = nil
 }
 
 // One owner serializes timeout and recognizer callbacks so each continuation finishes once.
@@ -59,8 +62,48 @@ final class AppleJob: @unchecked Sendable {
     }
 }
 
+@MainActor
+final class BenchmarkApplicationDelegate: NSObject, NSApplicationDelegate {
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Task { @MainActor in
+            do {
+                try await SpeechBench.run()
+                NSApplication.shared.terminate(nil)
+            } catch {
+                SpeechBench.fail(error)
+            }
+        }
+    }
+}
+
 @main struct SpeechBench {
-    static func main() async throws {
+    @MainActor static func main() {
+        // Apple authorization needs an application lifecycle, not an async CLI main.
+        if CommandLine.arguments.dropFirst().first == "apple",
+           Bundle.main.bundleURL.pathExtension == "app" {
+            let application = NSApplication.shared
+            let delegate = BenchmarkApplicationDelegate()
+            application.delegate = delegate
+            application.setActivationPolicy(.accessory)
+            application.run()
+            withExtendedLifetime(delegate) {}
+        } else {
+            Task { @MainActor in
+                do { try await run(); exit(0) }
+                catch { fail(error) }
+            }
+            dispatchMain()
+        }
+    }
+
+    static func fail(_ error: Error) -> Never {
+        FileHandle.standardError.write(Data(("SpeechBench failed: \(error)\n").utf8))
+        exit(1)
+    }
+
+    @MainActor static func run() async throws {
+        let bootstrap = "SpeechBench launched; bundle=\(Bundle.main.bundleURL.path); id=\(Bundle.main.bundleIdentifier ?? "none"); speechUsageDescription=\(Bundle.main.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") != nil); argc=\(CommandLine.arguments.count)\n"
+        FileHandle.standardError.write(Data(bootstrap.utf8))
         let args = CommandLine.arguments
         guard args.count == 7, ["apple", "whisper"].contains(args[1]) else {
             throw NSError(domain: "Usage: SpeechBench apple|whisper manifest.json output.json model cache-directory timeout-seconds", code: 2)
@@ -88,6 +131,12 @@ final class AppleJob: @unchecked Sendable {
                     verbose: false, prewarm: true, load: true, download: true))
             } catch { unavailable = "Whisper setup failed: \(error.localizedDescription)" }
         } else {
+            // Fail with a useful error before TCC can abort a misconfigured host.
+            guard Bundle.main.object(forInfoDictionaryKey: "NSSpeechRecognitionUsageDescription") is String else {
+                throw NSError(domain: "SpeechBench", code: 4, userInfo: [NSLocalizedDescriptionKey:
+                    "Apple Speech must be launched from the packaged app with its speech usage description"])
+            }
+            NSApplication.shared.activate(ignoringOtherApps: true)
             // Never upload test audio or silently fall back to Apple servers.
             state("Waiting for macOS Apple Speech authorization")
             let permission = await withCheckedContinuation { continuation in
@@ -121,8 +170,12 @@ final class AppleJob: @unchecked Sendable {
                 rows.append(Observation(id: clip.id, engine: engine, status: "ok", transcript: text,
                                         seconds: Date().timeIntervalSince(start), error: nil))
             } catch {
-                rows.append(Observation(id: clip.id, engine: engine, status: "error", transcript: nil,
-                                        seconds: Date().timeIntervalSince(start), error: error.localizedDescription))
+                let failure = error as NSError
+                // Apple's explicit empty-audio result is a valid rejection, not a launch failure.
+                let noSpeech = engine == "apple" && failure.domain == "kAFAssistantErrorDomain" && failure.code == 1110
+                rows.append(Observation(id: clip.id, engine: engine, status: noSpeech ? "no_speech" : "error",
+                                        transcript: noSpeech ? "" : nil, seconds: Date().timeIntervalSince(start),
+                                        error: error.localizedDescription, errorDomain: failure.domain, errorCode: failure.code))
             }
         }
         let encoder = JSONEncoder()
