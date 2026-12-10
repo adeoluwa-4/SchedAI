@@ -12,6 +12,16 @@ class ScoringTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, "Empty audio"):
                 read_audio(path)
 
+    def test_explicit_no_speech_is_valid_only_as_empty_transcript(self):
+        row = {"status": "no_speech", "transcript": "", "seconds": .1}
+        silence = score({"text": "", "tasks": []}, row, [])
+        self.assertTrue(silence["taskPass"])
+        self.assertFalse(silence["unexpectedSpeech"])
+        speech = score({"text": "call ali", "tasks": [{"title": "call ali"}]}, row, [])
+        self.assertFalse(speech["taskPass"])
+        self.assertEqual(speech["wer"], 1)
+        self.assertEqual(summarize([silence, speech])["completed"], 2)
+
     def test_word_errors_include_insertions_deletions_and_substitutions(self):
         self.assertEqual(edits(words("call ali tomorrow"), words("Call Ali tomorrow!")), 0)
         self.assertEqual(edits(words("call ali tomorrow"), words("call chipo")), 2)
