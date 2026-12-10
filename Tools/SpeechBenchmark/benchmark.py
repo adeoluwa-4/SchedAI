@@ -68,10 +68,11 @@ def task_match(actual, expected):
 
 
 def score(case, row, tasks):
-    if row["status"] != "ok":
+    if row["status"] not in {"ok", "no_speech"}:
         return {"status": row["status"], "error": row.get("error"), "taskPass": None}
-    ref, hyp = words(case["text"]), words(row["transcript"])
-    return {"status": "ok", "transcript": row["transcript"], "seconds": row.get("seconds"),
+    transcript = "" if row["status"] == "no_speech" else row["transcript"]
+    ref, hyp = words(case["text"]), words(transcript)
+    return {"status": "ok", "transcript": transcript, "recognitionOutcome": row["status"], "seconds": row.get("seconds"),
             "wordEdits": edits(ref, hyp), "referenceWords": len(ref),
             "wer": edits(ref, hyp) / len(ref) if ref else None,
             "unexpectedSpeech": bool(hyp) if not ref else None,
@@ -207,6 +208,16 @@ def main():
         shutil.copyfile(HERE / "Info.plist", contents / "Info.plist")
         run(["/usr/bin/xattr", "-cr", app], timeout=30)
         run(["/usr/bin/codesign", "--force", "--sign", "-", app], timeout=30)
+    if binary:
+        apple_work = Path(bundle_directory.name) / "work"
+        apple_work.mkdir()
+        staged_cases = []
+        for index, case in enumerate(cases):
+            audio = apple_work / f"clip-{index}.wav"
+            shutil.copyfile(case["audio"], audio)
+            staged_cases.append(dict(case, audio=str(audio)))
+        apple_manifest = apple_work / "manifest.json"
+        apple_manifest.write_text(json.dumps(staged_cases))
     for engine in ["apple", "whisper"]:
         observed, runs = [], []
         for repetition in range(args.repeats):
@@ -214,13 +225,15 @@ def main():
             raw = out / f"{engine}-{repetition}.json"
             log_path = out / f"{engine}-{repetition}.log"
             log_path.write_text("")
-            state_path = Path(str(raw) + ".state")
-            state_path.unlink(missing_ok=True)
-            if raw.exists():
-                raw.unlink()  # Never mistake an old result for this run.
+            # Never mistake previous results or launch diagnostics for this run.
+            for suffix in ["", ".state", ".stdout", ".stderr"]:
+                Path(str(raw) + suffix).unlink(missing_ok=True)
             if args.binary:
+                engine_raw = apple_work / raw.name if engine == "apple" else raw
                 if engine == "apple":
-                    command = ["/usr/bin/open", "-W", "-n", app, "--args", engine, manifest, raw, args.model, out / "models", args.engine_timeout - 5]
+                    command = ["/usr/bin/open", "-W", "-n", "--stdout", str(engine_raw) + ".stdout",
+                               "--stderr", str(engine_raw) + ".stderr", app, "--args", engine,
+                               apple_manifest, engine_raw, args.model, apple_work / "unused-models", args.engine_timeout - 5]
                 else:
                     command = [binary, engine, manifest, raw, args.model, out / "models", args.engine_timeout - 5]
                 try:
@@ -229,17 +242,24 @@ def main():
                     log_path.write_text(completed.stdout + completed.stderr)
                     if completed.returncode:
                         raise RuntimeError(f"Engine exited {completed.returncode}; see {engine}-{repetition}.log")
-                    result = json.loads(raw.read_text())
+                    result = json.loads(engine_raw.read_text())
                     rows = result["rows"]
                     if len(rows) != len(cases) or {r["id"] for r in rows} != {c["id"] for c in cases}:
                         raise ValueError("Engine returned missing or duplicate cases")
                     runs.append({k: v for k, v in result.items() if k != "rows"})
                 except (subprocess.TimeoutExpired, RuntimeError, OSError, ValueError) as error:
                     detail = str(error)
-                    if state_path.exists():
-                        detail += "; last runner state: " + state_path.read_text()
+                    engine_state = Path(str(engine_raw) + ".state")
+                    if engine_state.exists():
+                        detail += "; last runner state: " + engine_state.read_text()
                     log_path.write_text(log_path.read_text() + "\n" + detail + "\n")
                     rows = [{"id": c["id"], "status": "unavailable", "error": detail} for c in cases]
+                finally:
+                    if engine == "apple":
+                        for suffix in ["", ".state", ".stdout", ".stderr"]:
+                            staged = Path(str(engine_raw) + suffix)
+                            if staged.exists():
+                                shutil.copyfile(staged, Path(str(raw) + suffix))
             else:
                 rows = [{"id": c["id"], "status": "unavailable", "error": "No recognition binary supplied"} for c in cases]
             by_id = {r["id"]: r for r in rows}
