@@ -1,82 +1,98 @@
-# SchedAI speech benchmark results
+# SchedAI speech comparison after Apple host fix
 
-Run: December 10, 2026. Apple Silicon Mac; WhisperKit 0.18.0, Core ML tiny.en. This is local Mac inference, not physical iPhone testing.
+Run: December 10, 2026. Local Apple Silicon Mac. Apple en-US on-device recognition versus WhisperKit 0.18.0 Core ML tiny.en. This supersedes the earlier report with unavailable Apple results.
+
+## Launch and authorization fix
+
+- Apple now runs through a native NSApplication lifecycle in its own signed app bundle, launched through LaunchServices. Direct command-line authorization previously attributed the request to the Codex host.
+- The harness stages Apple audio, manifest, outputs, and native stdout/stderr in a temporary directory. The app no longer needs to read or write the project Desktop folder; results are copied back by the harness.
+- Launch logs confirm the app bundle identifier `com.schedai.speechbenchmark`, the speech usage description, and the expected argument count. Both fresh Apple processes successfully passed authorization and produced results.
+- Apple code 1110 in kAFAssistantErrorDomain is recorded as `no_speech` with an empty transcript. It passes a silent/noise negative control and fails a spoken command. Permission, timeout, and other errors remain failures.
+- Previous output, state, and launch logs are cleared before each repetition, preventing stale diagnostics.
 
 ## Checks
 
-- Release Swift package build: passed with Xcode 27.
-- Scoring and fixture validation: 6 tests passed.
-- Corpus: 28 synthetic WAV files, each attempted twice per engine. Includes two system voices, six 10 dB white-noise variants, silence and noise only.
-- Offline parser on independently specified expected text/tasks: 22/28 passed.
+- Release build: passed with Xcode 27.
+- Automated scoring/fixture checks: 7 tests passed, including no-speech handling on empty and spoken input.
+- Final full comparison: both engines completed 56/56 attempts, with no infrastructure failures.
+- Input: the same 28 audio files, verified by matching SHA-256 hashes against the saved corpus. Two repetitions per engine, each in a fresh process.
+- Corpus: 10 scheduling phrases in two synthetic voices, six added white-noise variants at 10 dB SNR, silence, and noise only.
+- Offline parser baseline with perfect expected text: 22/28 passed. The benchmark returns exit 1 because quality checks and parser expectations fail, despite both engines completing.
 
-## Recognition results
+## Results
 
-| Engine | Completed | Correct scheduling outcomes | Median file processing | Silence/noise-only invented text |
-| --- | --- | --- | --- | --- |
-| Apple Speech, on-device required | 0/56; unavailable | Unavailable | Unavailable | Unavailable |
-| Whisper tiny.en, local Core ML | 56/56 | 34/56 | 0.050 seconds | 4/4 |
+| Engine | Completed | Correct scheduling outcomes | Spoken-command outcomes | Raw word error rate | Median file processing | Invented text on negative controls |
+| --- | --- | --- | --- | --- | --- | --- |
+| Apple on-device | 56/56 | 40/56 (71.4%) | 38/52 | 22.9% | 0.110 seconds | 2/4 |
+| Whisper tiny.en | 56/56 | 34/56 (60.7%) | 34/52 | 43.1% | 0.055 seconds | 4/4 |
 
-Whisper raw word error rate: 43.1%. This score penalizes formatting differences such as `three PM` versus `3pm`, so it is not a semantic error rate. Scheduling scores include the actual offline parser, not just the recognizer.
+Scheduling outcomes include the actual OfflineNLP parser; they are not a pure recognition score. Titles match required whole words; task count/order, explicit local date/time, and specified duration must match. Unspecified fields are not asserted.
 
-Apple did not produce result files in the final packaged-app run. Earlier LaunchServices attempts timed out. A direct signed-bundle diagnostic reached the Apple authorization request, then aborted with exit -6. A macOS TCC diagnostic observed during this investigation reports a missing speech usage description; the benchmark itself contains that description both in its app bundle and embedded executable. The responsible host/launch issue remains unresolved. No Apple accuracy or latency conclusion can be drawn.
+Raw word error rate penalizes equivalent formatting such as `three PM` versus `3pm`; do not interpret the difference as a semantic-error percentage. File processing times exclude setup and measure batch files on this Mac, not live microphone response on iPhone.
 
-The final diagnostic run used a 35-second engine bound; earlier 120-second Apple attempts also failed. Missing results are not passes, zero word error rate, or evidence that Whisper is superior.
+Both engines returned identical transcripts across their two repetitions for all 28 files. This demonstrates repeatability for this corpus, not statistical confidence across human speakers.
 
-## Failures with perfect input text
+## Examples from the first repetition
 
-| Phrase | Expected | Actual offline parser |
+| Case | Apple transcript | Whisper transcript | Scheduling outcome |
+| --- | --- | --- | --- |
+| name_samantha | Call Ali tomorrow at 3 PM | Call Ali tomorrow at 3pm. | Apple pass; Whisper pass |
+| name_samantha_noise10db | Call Ali tomorrow at 3 PM | I'll eat tomorrow at 3pm. | Apple pass; Whisper fail |
+| name_daniel | Call our lead tomorrow at 3 PM | Cooler leader tomorrow at 3pm. | Apple fail; Whisper fail |
+| name_daniel_noise10db | Call Alita Morrow at 3 PM | Cool our lead tomorrow at 3pm. | Apple fail; Whisper fail |
+| morning_samantha | Go to the gym tomorrow at 7 AM | Go to the gym tomorrow at 7am. | Apple pass; Whisper pass |
+| morning_daniel | Go to the gym tomorrow at 7 AM | Go to the gym tomorrow at 7am. | Apple pass; Whisper pass |
+| minutes_samantha | Study tomorrow at 10 AM for 45 minutes | Study tomorrow at 10am for 45 minutes. | Apple pass; Whisper pass |
+| minutes_daniel | Study tomorrow at 10 AM for 45 minutes | Study tomorrow at 10am for 45 minutes. | Apple pass; Whisper pass |
+| half_hour_samantha | Call Chipo tomorrow at 4:30 PM | Call Chipo tomorrow at 4.30pm. | Apple pass; Whisper fail |
+| half_hour_samantha_noise10db | Call Chico tomorrow at 4:30 PM | call Chico tomorrow at 4.30pm. | Apple fail; Whisper fail |
+| half_hour_daniel | Call cheapo tomorrow at 4:30 PM | called sheepo tomorrow at 4.30pm. | Apple fail; Whisper fail |
+| half_hour_daniel_noise10db | Call cheapo tomorrow at 4:30 PM | called Chief Other Morrow and 430 PM. | Apple fail; Whisper fail |
+| noon_samantha | Eat lunch tomorrow at noon | Eat lunch tomorrow at noon. | Apple pass; Whisper pass |
+| noon_daniel | Eat lunch tomorrow at noon | eat lunch tomorrow at noon. | Apple pass; Whisper pass |
+| weekday_samantha | Email the recruiter next Monday at 9 AM | Email the recruiter next Monday at 9am. | Apple pass; Whisper pass |
+| weekday_daniel | Email the recruiter next Monday at 9 AM | Email the recruiter next Monday at 9am. | Apple pass; Whisper pass |
+| two_tasks_samantha | Tomorrow study at 10 AM for one hour then call Ali at 2 PM | Tomorrow study at 10am for one hour then call Ali at 2pm. | Apple pass; Whisper pass |
+| two_tasks_samantha_noise10db | Tomorrow study at 10 AM for one hour then call Ali at 2 PM | Tomorrow's study of 10 am for one hour then call Ali a 2 p.m. | Apple pass; Whisper pass |
+| two_tasks_daniel | Tomorrow study at 10 AM for one hour then call Allie at 2 PM | tomorrow study at 10 a.m. for one hour then call Alia 2 p.m. | Apple fail; Whisper fail |
+| two_tasks_daniel_noise10db | Tomorrow study at 10 AM for one hour then call Al at 2 PM | Tomorrow's study at 10 a.m. for one hour then call Alia 2 p.m. | Apple fail; Whisper fail |
+| duration_samantha | Read for 20 minutes | Read for 20 minutes. | Apple pass; Whisper pass |
+| duration_daniel | Read for 20 minutes | Read for 20 minutes. | Apple pass; Whisper pass |
+| explicit_date_samantha | Submit homework on December 15 at 6 PM | Submit homework on December 15 at 6pm. | Apple pass; Whisper pass |
+| explicit_date_daniel | Submit homework on December 15 at 6 PM | Submit homework on December 15 at 6pm. | Apple pass; Whisper pass |
+| natural_samantha | I'm tomorrow I need to do homework at 8 PM for two hours | I'm tomorrow I need to do homework at 8pm for 2 hours. | Apple pass; Whisper pass |
+| natural_daniel | Come tomorrow I need to do homework at 8 PM for two hours | I'm tomorrow I need to do homework at 8pm for 2 hours. | Apple pass; Whisper pass |
+| silence | No | you | Apple fail; Whisper fail |
+| noise_only | (empty; no speech detected) | (water running) | Apple pass; Whisper fail |
+
+Apple preserves `Call Ali` in the noisy Samantha clip where Whisper produces `I’ll eat`. Apple emits `4:30 PM`, which the parser handles; Whisper emits `4.30pm`, which the parser incorrectly schedules at 4 PM. That latter failure is an interaction with the parser, not a failure to recognize the spoken time.
+
+Neither engine is safe to trust automatically on silence: Apple returns `No` and Whisper returns `you` on both silence repetitions. Apple correctly rejects the white-noise-only file as no speech; Whisper returns `(water running)`.
+
+## Remaining parser issues
+
+| Perfect expected text | Expected | Actual offline parser |
 | --- | --- | --- |
-| forty five minutes | 45 minutes | 5 minutes; title retains forty |
+| forty five minutes | 45 minutes | 5 minutes |
 | twenty minutes | 20 minutes | Default 30 minutes |
-| December fifteenth | December 15 | December 10, the reference day |
+| December fifteenth | December 15 | December 10, the fixed reference day |
 
-Each phrase occurs in both voices, accounting for six parser-baseline failures. These are findings, not fixes in this change. Numeric transcripts sometimes avoid these existing parser problems.
+Each case appears in two voices, explaining six baseline failures. Numeric recognizer output avoids some of these failures. These parser defects remain outside this launch/authorization fix.
 
-## Whisper examples from the first repetition
+## Recommendation and limits
 
-| Case | Actual transcript | Scheduling check |
-| --- | --- | --- |
-| name_samantha | Call Ali tomorrow at 3pm. | Pass |
-| name_samantha_noise10db | I'll eat tomorrow at 3pm. | Fail |
-| name_daniel | Cooler leader tomorrow at 3pm. | Fail |
-| name_daniel_noise10db | Cool our lead tomorrow at 3pm. | Fail |
-| morning_samantha | Go to the gym tomorrow at 7am. | Pass |
-| morning_daniel | Go to the gym tomorrow at 7am. | Pass |
-| minutes_samantha | Study tomorrow at 10am for 45 minutes. | Pass |
-| minutes_daniel | Study tomorrow at 10am for 45 minutes. | Pass |
-| half_hour_samantha | Call Chipo tomorrow at 4.30pm. | Fail |
-| half_hour_samantha_noise10db | call Chico tomorrow at 4.30pm. | Fail |
-| half_hour_daniel | called sheepo tomorrow at 4.30pm. | Fail |
-| half_hour_daniel_noise10db | called Chief Other Morrow and 430 PM. | Fail |
-| noon_samantha | Eat lunch tomorrow at noon. | Pass |
-| noon_daniel | eat lunch tomorrow at noon. | Pass |
-| weekday_samantha | Email the recruiter next Monday at 9am. | Pass |
-| weekday_daniel | Email the recruiter next Monday at 9am. | Pass |
-| two_tasks_samantha | Tomorrow study at 10am for one hour then call Ali at 2pm. | Pass |
-| two_tasks_samantha_noise10db | Tomorrow's study of 10 am for one hour then call Ali a 2 p.m. | Pass |
-| two_tasks_daniel | tomorrow study at 10 a.m. for one hour then call Alia 2 p.m. | Fail |
-| two_tasks_daniel_noise10db | Tomorrow's study at 10 a.m. for one hour then call Alia 2 p.m. | Fail |
-| duration_samantha | Read for 20 minutes. | Pass |
-| duration_daniel | Read for 20 minutes. | Pass |
-| explicit_date_samantha | Submit homework on December 15 at 6pm. | Pass |
-| explicit_date_daniel | Submit homework on December 15 at 6pm. | Pass |
-| natural_samantha | I'm tomorrow I need to do homework at 8pm for 2 hours. | Pass |
-| natural_daniel | I'm tomorrow I need to do homework at 8pm for 2 hours. | Pass |
-| silence | you | Fail |
-| noise_only | (water running) | Fail |
+Keep Apple as the default for SchedAI. It produced more correct scheduling outcomes on this corpus and fewer false positives on negative controls. Whisper tiny.en processed files faster on this Mac, but this does not establish iPhone responsiveness or a quality advantage. Larger Whisper models were not tested.
 
-## Decision
-
-Keep Apple as the production default while the Apple test-host issue is resolved and real speech is evaluated. This small Whisper configuration is not ready to replace it based on these results: names need improvement, and silence/noise needs a tested voice-activity or rejection policy. Failure of an end-to-end scheduling check may originate in transcription or parsing; inspect the stored transcript and parsed tasks.
-
-Mac file processing times do not establish iPhone latency, battery use, memory, thermal behavior, or live partial-transcript quality. Synthetic voices do not establish performance on human accents or hesitation. A physical iPhone test host and natural-speech corpus remain outstanding.
+Both engines still need a tested no-speech policy and review before creating tasks from uncertain input. This synthetic corpus does not establish performance for real accents, natural hesitation, distant microphones, or realistic room noise. Physical iPhone latency, memory, heat, battery, and live partial transcription remain unmeasured.
 
 ## Reproduce
 
-See [README.md](README.md) for build commands and fixture format. The default run performs two repetitions and reports errors instead of claiming incomplete engines passed. Local raw results, logs, fixtures, hashes and model setup metadata are in ignored `artifacts/`; only this synthetic summary is committed.
+See [README.md](README.md). The completed rerun used:
 
 ```sh
 python3 -m unittest discover -s Tools/SpeechBenchmark -v
 DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift build --package-path Tools/SpeechBenchmark --scratch-path /tmp/schedai-speech-build -c release
-python3 Tools/SpeechBenchmark/benchmark.py --binary /tmp/schedai-speech-build/release/SpeechBench
+python3 Tools/SpeechBenchmark/benchmark.py --binary /tmp/schedai-speech-build/release/SpeechBench --manifest Tools/SpeechBenchmark/artifacts/manifest.json --repeats 2 --engine-timeout 300
 ```
+
+Raw transcripts, parsed tasks, timings, setup metadata, hashes, and launch diagnostics are retained in ignored `artifacts/`. If the saved fixture manifest is unavailable, omit `--manifest` to generate a new synthetic corpus. No production voice-engine changes or calendar writes were made.
