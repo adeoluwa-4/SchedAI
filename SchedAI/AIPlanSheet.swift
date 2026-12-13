@@ -119,7 +119,6 @@ struct AIPlanSheet: View {
                 VStack(alignment: .leading, spacing: 10) {
                     Button("Close") { dismiss() }
                         .buttonStyle(.bordered)
-                        .disabled(isPlanning)
 
                     Text("Plan")
                         .font(.title.weight(.bold))
@@ -131,7 +130,6 @@ struct AIPlanSheet: View {
                 HStack {
                     Button("Close") { dismiss() }
                         .buttonStyle(.bordered)
-                        .disabled(isPlanning)
 
                     Spacer(minLength: 12)
 
@@ -541,6 +539,12 @@ struct AIPlanSheet: View {
                 Text("Organizing your tasks")
                     .font(.caption)
                     .foregroundStyle(.secondary)
+
+                Button("Cancel") {
+                    cancelPlanning()
+                }
+                .buttonStyle(.bordered)
+                .padding(.top, 4)
             }
             .padding(20)
             .background(
@@ -606,7 +610,7 @@ struct AIPlanSheet: View {
         let text = transcript.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !text.isEmpty else { return }
 
-        await improvePreviewWithAI()
+        await improvePreviewWithAI(allowsHostedAI: false)
     }
 
     private func improvePreviewWithAI(
@@ -651,6 +655,13 @@ struct AIPlanSheet: View {
                 subscriptions.presentPaywall(.hostedAI)
             }
         }
+    }
+
+    /// Stops waiting for AI and keeps the current preview; a late result is ignored.
+    private func cancelPlanning() {
+        parseRequestID = UUID()
+        isPlanning = false
+        animateLoader = false
     }
 
     private func requestAIImprove() {
