@@ -778,11 +778,57 @@ struct SchedAITests {
         ))
     }
 
-    @Test func hostedAIImproveDefaultsOnForFirstRun() async throws {
-        UserDefaults.standard.removeObject(forKey: "hostedAIConsent")
-        let app = await MainActor.run { AppState() }
-        let allowed = await MainActor.run { app.hostedAIConsent }
-        #expect(allowed)
+    @Test func offlineNlpPreservesSpokenDurations() {
+        for (input, minutes) in [
+            ("Read for twenty minutes", 20),
+            ("Study tomorrow at ten AM for forty five minutes", 45),
+            ("Read for fifteen minutes", 15),
+            ("Read for ninety-nine minutes", 99)
+        ] {
+            let tasks = OfflineNLP.parseSafely(input, now: fixedDate(2026, 12, 10))
+            #expect(tasks.count == 1)
+            #expect(tasks.first?.estimatedMinutes == minutes)
+        }
+    }
+
+    @Test func offlineNlpPreservesSpokenMonthDates() {
+        for input in [
+            "Submit homework on December fifteenth at six PM",
+            "Submit homework on the fifteenth of December at six PM"
+        ] {
+            let tasks = OfflineNLP.parseSafely(input, now: fixedDate(2026, 12, 10))
+            #expect(tasks.count == 1)
+            #expect(tasks.first?.scheduledStart == fixedDate(2026, 12, 15, 18))
+        }
+    }
+
+    @Test func offlineNlpPreservesDottedClockWithAttachedMeridiem() {
+        let tasks = OfflineNLP.parseSafely("Call Chipo tomorrow at 4.30pm", now: fixedDate(2026, 12, 10))
+        #expect(tasks.count == 1)
+        #expect(tasks.first?.scheduledStart == fixedDate(2026, 12, 11, 16, 30))
+    }
+
+    @Test func hostedAIImproveRequiresConsentAndPreservesTheUsersChoice() async throws {
+        await MainActor.run {
+            let defaults = UserDefaults.standard
+            let previous = defaults.object(forKey: "hostedAIConsent")
+            defer {
+                if let previous { defaults.set(previous, forKey: "hostedAIConsent") }
+                else { defaults.removeObject(forKey: "hostedAIConsent") }
+            }
+
+            defaults.removeObject(forKey: "hostedAIConsent")
+            let firstRun = AppState()
+            #expect(!firstRun.hostedAIConsent)
+
+            firstRun.hostedAIConsent = true
+            let accepted = AppState()
+            #expect(accepted.hostedAIConsent)
+
+            accepted.hostedAIConsent = false
+            let revoked = AppState()
+            #expect(!revoked.hostedAIConsent)
+        }
     }
 
     @Test func aiServiceCapsStructuredDrafts() async throws {
