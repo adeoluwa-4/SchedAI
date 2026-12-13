@@ -198,10 +198,10 @@ struct AIAddTasksSheet: View {
             }
 
             VStack(spacing: 10) {
-                ForEach($parsedPreview) { $task in
+                ForEach(parsedPreview) { task in
                     SwipeToDeletePreviewRow(onDelete: { deletePreviewTask(task.id) }) {
                         QuickAddPreviewRow(
-                            task: $task,
+                            task: previewTaskBinding(for: task),
                             fallbackDay: app.planningDate,
                             findTime: { app.availableTime(for: task, among: parsedPreview) },
                             startsEditing: task.title.isEmpty
@@ -295,7 +295,7 @@ struct AIAddTasksSheet: View {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return }
 
-        await improvePreviewWithAI()
+        await improvePreviewWithAI(allowsHostedAI: false)
     }
 
     private func improvePreviewWithAI(
@@ -359,6 +359,18 @@ struct AIAddTasksSheet: View {
             TaskItem(title: "", estimatedMinutes: 30, priority: .medium, isInbox: true)
         )
         parseStatusMessage = "Add the task details, then confirm."
+    }
+
+    /// Looks rows up by id so deleting a row while one of its fields is being edited
+    /// cannot read or write past the end of the array.
+    private func previewTaskBinding(for task: TaskItem) -> Binding<TaskItem> {
+        Binding(
+            get: { parsedPreview.first { $0.id == task.id } ?? task },
+            set: { newValue in
+                guard let index = parsedPreview.firstIndex(where: { $0.id == task.id }) else { return }
+                parsedPreview[index] = newValue
+            }
+        )
     }
 
     private func deletePreviewTask(_ id: UUID) {
