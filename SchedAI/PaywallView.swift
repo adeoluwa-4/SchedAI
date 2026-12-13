@@ -10,47 +10,17 @@ struct PaywallView: View {
 
     var body: some View {
         NavigationStack {
-            SubscriptionStoreView(productIDs: SchedAIProduct.allCases.map(\.rawValue)) {
-                VStack(spacing: 18) {
-                    paywallIcon
-
-                    VStack(spacing: 8) {
-                        Text(context.title)
-                            .font(.system(size: 30, weight: .bold, design: .rounded))
-                            .multilineTextAlignment(.center)
-
-                        Text(context.subtitle)
-                            .font(.subheadline)
-                            .foregroundStyle(.secondary)
-                            .multilineTextAlignment(.center)
-                            .fixedSize(horizontal: false, vertical: true)
-                    }
-
-                    VStack(spacing: 12) {
-                        PaywallBenefitRow(
-                            icon: "sparkles",
-                            title: "Expanded hosted AI",
-                            subtitle: "Keep Improve available after the daily free allowance."
-                        )
-                        PaywallBenefitRow(
-                            icon: "rectangle.slash",
-                            title: "No banner ads",
-                            subtitle: "Use Today, Tasks, and Settings without advertising."
-                        )
-                        PaywallBenefitRow(
-                            icon: "lock.shield",
-                            title: "Local first",
-                            subtitle: "Offline parsing and on-device intelligence remain available without sending task text."
-                        )
-                    }
+            ScrollView {
+                VStack(spacing: 22) {
+                    header
+                    benefits
+                    subscriptionOptions
+                    purchaseHelp
                 }
-                .padding(.horizontal, 20)
-                .padding(.top, 10)
+                .frame(maxWidth: 620)
+                .padding(.horizontal, 24)
+                .padding(.vertical, 22)
             }
-            .subscriptionStoreControlStyle(.prominentPicker)
-            .storeButton(.visible, for: .restorePurchases)
-            .subscriptionStorePolicyDestination(url: LegalLinks.privacy, for: .privacyPolicy)
-            .subscriptionStorePolicyDestination(url: LegalLinks.terms, for: .termsOfService)
             .background(paywallBackground.ignoresSafeArea())
             .navigationTitle("SchedAI Pro")
             .navigationBarTitleDisplayMode(.inline)
@@ -62,6 +32,162 @@ struct PaywallView: View {
             .onChange(of: subscriptions.isPro) { _, isPro in
                 if isPro { dismiss() }
             }
+            .task {
+                if subscriptions.products.isEmpty {
+                    await subscriptions.refresh()
+                }
+            }
+        }
+    }
+
+    private var header: some View {
+        VStack(spacing: 14) {
+            paywallIcon
+
+            VStack(spacing: 8) {
+                Text(context.title)
+                    .font(.system(size: 30, weight: .bold, design: .rounded))
+                    .multilineTextAlignment(.center)
+
+                Text(context.subtitle)
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.center)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        }
+    }
+
+    private var benefits: some View {
+        VStack(spacing: 12) {
+            PaywallBenefitRow(
+                icon: "sparkles",
+                title: "Expanded hosted AI",
+                subtitle: "Keep Improve available after the daily free allowance."
+            )
+            PaywallBenefitRow(
+                icon: "rectangle.slash",
+                title: "No banner ads",
+                subtitle: "Use Today, Tasks, and Settings without advertising."
+            )
+            PaywallBenefitRow(
+                icon: "lock.shield",
+                title: "Local first",
+                subtitle: "Offline parsing and on-device intelligence remain available without sending task text."
+            )
+        }
+    }
+
+    @ViewBuilder
+    private var subscriptionOptions: some View {
+        if subscriptions.products.isEmpty {
+            VStack(spacing: 14) {
+                if subscriptions.isLoadingProducts {
+                    ProgressView("Loading subscription options…")
+                } else {
+                    Image(systemName: "arrow.clockwise.circle")
+                        .font(.system(size: 30))
+                        .foregroundStyle(Color.brandBlue)
+
+                    Text(subscriptions.productLoadError ?? "Subscription options are temporarily unavailable.")
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+
+                    Button("Try Again") {
+                        Task { await subscriptions.refresh() }
+                    }
+                    .buttonStyle(.borderedProminent)
+                    .tint(Color.brandBlue)
+                }
+            }
+            .frame(maxWidth: .infinity)
+            .padding(22)
+            .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+        } else {
+            VStack(spacing: 12) {
+                ForEach(subscriptions.products, id: \.id) { product in
+                    Button {
+                        Task { await subscriptions.purchase(product) }
+                    } label: {
+                        HStack(spacing: 14) {
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(product.displayName)
+                                    .font(.headline)
+                                    .foregroundStyle(.primary)
+
+                                Text(product.description)
+                                    .font(.caption)
+                                    .foregroundStyle(.secondary)
+                                    .multilineTextAlignment(.leading)
+                            }
+
+                            Spacer(minLength: 12)
+
+                            Text("\(product.displayPrice)\n/ \(periodName(for: product))")
+                                .font(.subheadline.weight(.semibold))
+                                .foregroundStyle(Color.brandBlue)
+                                .multilineTextAlignment(.trailing)
+                        }
+                        .padding(16)
+                        .frame(maxWidth: .infinity)
+                        .background(.thinMaterial, in: RoundedRectangle(cornerRadius: 18, style: .continuous))
+                        .overlay {
+                            RoundedRectangle(cornerRadius: 18, style: .continuous)
+                                .stroke(Color.brandBlue.opacity(0.35), lineWidth: 1)
+                        }
+                    }
+                    .buttonStyle(.plain)
+                    .disabled(subscriptions.isLoading)
+                    .accessibilityLabel("Subscribe to \(product.displayName) for \(product.displayPrice) per \(periodName(for: product))")
+                }
+
+                if subscriptions.isLoading {
+                    ProgressView("Contacting the App Store…")
+                        .font(.footnote)
+                }
+
+                if let message = subscriptions.statusMessage {
+                    Text(message)
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+            }
+        }
+    }
+
+    private var purchaseHelp: some View {
+        VStack(spacing: 12) {
+            Button {
+                Task { await subscriptions.restorePurchases() }
+            } label: {
+                Label(
+                    subscriptions.isRestoring ? "Restoring Purchases…" : "Restore Purchases",
+                    systemImage: "arrow.clockwise"
+                )
+            }
+            .disabled(subscriptions.isRestoring)
+
+            Text("Payment is charged to your Apple Account. Subscriptions renew automatically unless canceled at least 24 hours before the end of the current period.")
+                .font(.caption2)
+                .foregroundStyle(.secondary)
+                .multilineTextAlignment(.center)
+
+            HStack(spacing: 18) {
+                Link("Terms of Use", destination: LegalLinks.terms)
+                Link("Privacy Policy", destination: LegalLinks.privacy)
+            }
+            .font(.caption)
+        }
+    }
+
+    private func periodName(for product: Product) -> String {
+        switch SchedAIProduct(rawValue: product.id) {
+        case .weekly: return "week"
+        case .monthly: return "month"
+        case .annual: return "year"
+        case nil: return "period"
         }
     }
 
