@@ -178,6 +178,13 @@ private struct OnboardingView: View {
                 break
             }
         }
+        .onChange(of: app.calendarSyncMessage) { _, message in
+            // Access was granted but no writable calendar was available, or another
+            // error was reported: stop the spinner so the person can retry or skip.
+            if message != nil {
+                isRequestingCalendar = false
+            }
+        }
     }
 
     private var pageDots: some View {
@@ -275,7 +282,6 @@ private struct OnboardingView: View {
                     }
                     .buttonStyle(.plain)
                     .foregroundStyle(.secondary)
-                    .disabled(isRequestingCalendar)
                 }
             } else if hasCompletedAppleSignIn {
                 Button {
@@ -1185,7 +1191,7 @@ private struct AppleSignInControl: View {
 
     var body: some View {
         SignInWithAppleButton(.signIn) { request in
-            request.requestedScopes = [.fullName, .email]
+            request.requestedScopes = [.fullName]
         } onCompletion: { result in
             onCompletion(result)
         }
