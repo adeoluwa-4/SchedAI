@@ -52,6 +52,9 @@ struct ContentView: View {
         .onReceive(NotificationCenter.default.publisher(for: UIApplication.willEnterForegroundNotification)) { _ in
             consumeWidgetVoiceRequestIfNeeded()
         }
+        .onReceive(NotificationCenter.default.publisher(for: AppNotifications.widgetVoiceIntentPerformed)) { _ in
+            consumeWidgetVoiceRequestIfNeeded()
+        }
         #endif
         .alert("Storage", isPresented: Binding(
             get: { app.persistenceMessage != nil },
