@@ -22,7 +22,7 @@ enum TaskParseSource: Equatable {
     var displayName: String {
         switch self {
         case .onDeviceAI: return "On-device AI"
-        case .privateCloudCompute: return "Apple Planner AI"
+        case .privateCloudCompute: return "Private Cloud Compute"
         case .ai: return "Hosted AI"
         case .offline: return "Offline"
         }
@@ -195,7 +195,7 @@ struct AIService {
                 return TaskParseResult(
                     tasks: privateCloud,
                     source: .privateCloudCompute,
-                    message: "Improved with Apple Planner AI after on-device parsing."
+                    message: "Improved with Apple Intelligence through Private Cloud Compute."
                 )
             }
             rejectedPrivateCloudCompute = !privateCloud.isEmpty
@@ -235,15 +235,15 @@ struct AIService {
         } else if rejectedOnDeviceAI && (rejectedPrivateCloudCompute || rejectedHostedAI) {
             message = "Apple Intelligence changed explicit times. Used offline parser."
         } else if rejectedOnDeviceAI {
-            message = allowsHostedAI ? "Apple Intelligence changed explicit times. Tried the Apple planner and hosted AI, then used offline parser." : "Apple Intelligence changed explicit times. Used offline parser."
+            message = allowsHostedAI ? "Apple Intelligence changed explicit times. Tried hosted AI, then used offline parser." : "Apple Intelligence changed explicit times. Used offline parser."
         } else if rejectedPrivateCloudCompute {
-            message = "Apple Planner AI changed explicit times. Used offline parser."
+            message = "Private Cloud Compute changed explicit times. Used offline parser."
         } else if rejectedHostedAI {
             message = "AI changed explicit times. Used offline parser."
         } else if allowsHostedAI {
-            message = "Apple Intelligence, Apple Planner AI, and hosted AI are unavailable. Used offline parser."
+            message = "Apple Intelligence and hosted AI are unavailable. Used offline parser."
         } else {
-            message = allowsPrivateCloudCompute ? "Apple Intelligence and Apple Planner AI are unavailable. Used offline parser." : "Apple Intelligence is unavailable. Used offline parser."
+            message = allowsPrivateCloudCompute ? "Apple Intelligence is unavailable. Used offline parser." : "Apple Intelligence is unavailable. Used offline parser."
         }
 
         return TaskParseResult(
