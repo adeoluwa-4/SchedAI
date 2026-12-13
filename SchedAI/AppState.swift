@@ -10,6 +10,7 @@ import UIKit
 
 enum AppNotifications {
     static let widgetVoicePlannerRequested = Notification.Name("widget_voice_planner_requested")
+    static let widgetVoiceIntentPerformed = Notification.Name("widget_voice_intent_performed")
 }
 
 @MainActor
@@ -208,8 +209,8 @@ final class AppState: ObservableObject {
         self.workWindowEnabled = (defaults.object(forKey: DefaultsKey.workWindowEnabled) as? Bool) ?? false
         let unfinishedRaw = defaults.string(forKey: DefaultsKey.unfinishedTaskPolicy) ?? UnfinishedTaskPolicy.askMe.rawValue
         self.unfinishedTaskPolicy = UnfinishedTaskPolicy(rawValue: unfinishedRaw) ?? .askMe
-        // Default ON so Improve can use hosted AI immediately when local options need help.
-        self.hostedAIConsent = (defaults.object(forKey: DefaultsKey.hostedAIConsent) as? Bool) ?? true
+        // Hosted processing starts only after the user accepts the disclosure.
+        self.hostedAIConsent = (defaults.object(forKey: DefaultsKey.hostedAIConsent) as? Bool) ?? false
         self.workStart = (defaults.object(forKey: DefaultsKey.workStart) as? Date) ?? workStart
         self.workEnd = (defaults.object(forKey: DefaultsKey.workEnd) as? Date) ?? workEnd
         validateWorkWindow()
@@ -511,7 +512,7 @@ final class AppState: ObservableObject {
         workStart = Calendar.current.date(bySettingHour: 9, minute: 0, second: 0, of: Date()) ?? workStart
         workEnd = Calendar.current.date(bySettingHour: 17, minute: 0, second: 0, of: Date()) ?? workEnd
         unfinishedTaskPolicy = .askMe
-        hostedAIConsent = true
+        hostedAIConsent = false
         theme = .system
 
         calendarSyncMessage = nil
