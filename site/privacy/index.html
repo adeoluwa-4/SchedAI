@@ -76,18 +76,22 @@
           <p>
             If you use voice planning, SchedAI asks for Microphone and Speech Recognition permission so spoken input can be turned into text for task planning.
             If you do not use voice planning, SchedAI does not need those permissions.
+            Speech is converted to text by Apple's Speech framework, which may process audio on your device or on Apple's servers under Apple's privacy policy.
           </p>
         </section>
 
         <section>
           <h2>Optional AI parsing</h2>
           <p>
+            SchedAI first tries to parse tasks with offline parsing and, on supported devices, Apple Intelligence running on your device. That on-device processing does not send your task text to SchedAI.
+          </p>
+          <p>
             SchedAI can preview tasks on device first. If you choose to improve a preview with AI, the task text you typed or spoke, the planning date, your locale, time zone, and an offline preview are sent to SchedAI's hosted parsing service and processed by OpenAI to return structured tasks.
-            SchedAI also sends a random app-install client identifier so the service can prevent abuse, apply rate limits, and disable hosted AI for a specific app install if needed.
+            SchedAI also sends a random app-install client identifier so the service can prevent abuse, apply rate limits, and disable hosted AI for a specific app install if needed. The hosted service also receives your IP address as part of the network request and uses it in rate-limit records that expire automatically within 24 hours. If you subscribe to SchedAI Pro, the app sends your signed App Store subscription transaction so the service can confirm your Pro access.
             This is used only to provide the task parsing feature. Do not include sensitive information in task text that you do not want processed by the hosted AI service.
           </p>
           <p>
-            Hosted AI improve is on by default for the Improve feature, and you can turn it off later in the app's Settings.
+            Hosted AI Improve starts off on a new installation. Before enabling it, SchedAI asks you to accept a disclosure explaining the data sent to SchedAI's hosted parser and OpenAI. You can turn it off again in Settings. Preview stays on device; hosted processing is used only when you choose AI Improve and have allowed it.
             SchedAI is designed not to store your submitted task text in a separate app database after parsing, but limited technical records or provider-side processing records may still exist for security, abuse prevention, and reliability.
           </p>
         </section>
@@ -109,11 +113,20 @@
         </section>
 
         <section>
-          <h2>What SchedAI does not do at launch</h2>
+          <h2>Advertising and optional services</h2>
           <p>
-            At launch, SchedAI is designed around local planning with optional hosted AI parsing when you choose to use it. We do not use ads inside the app.
+            SchedAI is designed around local planning with optional hosted AI parsing when you choose to use it. The free app can display banner ads using Google Mobile Ads (AdMob). SchedAI requests advertising consent information through Google's User Messaging Platform and displays a consent form when required. Advertising services may process device, interaction, and diagnostic information according to your choices and Google's privacy policy. SchedAI Pro does not request or display these banner ads.
+            SchedAI does not ask for permission to track you across other companies' apps and websites, so your device's advertising identifier is not made available to advertisers through SchedAI. You can find out about an ad and give feedback to Google through the AdChoices icon on the ad, and you can report an inappropriate ad by emailing schedaisupport@gmail.com.
             We do not sell your personal information.
             If we add new cloud features later, this policy will be updated before those changes go live.
+          </p>
+          <p><a href="https://policies.google.com/privacy">Google Privacy Policy</a></p>
+        </section>
+
+        <section>
+          <h2>Third-party services</h2>
+          <p>
+            SchedAI shares data only with the service providers described in this policy (OpenAI for optional hosted AI parsing, Google for banner ads, and the hosting provider that runs SchedAI's parsing service), and only to provide those features. These providers are required, through their terms with SchedAI, to protect that data with the same or equal protection as described in this policy, and are not permitted to use it for their own purposes beyond providing the service.
           </p>
         </section>
 
@@ -156,7 +169,7 @@
         <section>
           <h2>Effective date</h2>
           <p>
-            Effective date: July 25, 2026
+            Effective date: December 12, 2026
           </p>
         </section>
       </div>
