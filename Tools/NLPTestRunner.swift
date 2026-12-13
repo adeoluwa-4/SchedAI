@@ -64,6 +64,16 @@ struct NLPTestRunner {
                 ]
             ),
             Case(
+                name: "Quick Add line breaks keep task boundaries",
+                input: "Apply for jobs at 6pm from zero2suedo\nComplete tritech interview at 7pm\nEmail recruiter at 8pm",
+                expectedCount: 3,
+                expected: [
+                    .init(title: "Apply for jobs from zero2suedo", minutes: nil, hasTime: true),
+                    .init(title: "Complete tritech interview", minutes: nil, hasTime: true),
+                    .init(title: "Email recruiter", minutes: nil, hasTime: true),
+                ]
+            ),
+            Case(
                 name: "Screenshot voice plan with until then next task",
                 input: "Get donuts at 7:15 AM had to work at 10 AM do homework do homework for two hours till 12 I have been Bible reading at three be back home by 4:30",
                 expectedCount: 5,
