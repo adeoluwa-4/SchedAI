@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import OSLog
 import StoreKit
 
 enum SchedAIProduct: String, CaseIterable, Sendable {
@@ -75,6 +76,8 @@ struct HostedAIUsage: Codable, Equatable, Sendable {
 final class SubscriptionManager: ObservableObject {
     static let freeHostedAILimit = 3
 
+    private static let logger = Logger(subsystem: "me.SchedAI", category: "StoreKit")
+
     private enum DefaultsKey {
         static let hostedAIUsage = "hostedAIUsageV1"
     }
@@ -85,7 +88,9 @@ final class SubscriptionManager: ObservableObject {
     @Published private(set) var expirationDate: Date?
     @Published private(set) var willAutoRenew: Bool?
     @Published private(set) var isLoading = false
+    @Published private(set) var isLoadingProducts = false
     @Published private(set) var isRestoring = false
+    @Published private(set) var productLoadError: String?
     @Published private(set) var statusMessage: String?
     @Published var presentedPaywall: PaywallContext?
 
@@ -173,12 +178,16 @@ final class SubscriptionManager: ObservableObject {
     }
 
     func refresh() async {
-        isLoading = true
-        defer { isLoading = false }
+        isLoadingProducts = true
+        defer { isLoadingProducts = false }
 
         async let loadedProducts = loadProducts()
         await refreshEntitlements()
-        products = await loadedProducts
+        let loaded = await loadedProducts
+        // Keep plans that already loaded if a later background refresh fails.
+        if !loaded.isEmpty || products.isEmpty {
+            products = loaded
+        }
     }
 
     func purchase(_ product: Product) async {
@@ -216,6 +225,8 @@ final class SubscriptionManager: ObservableObject {
             try await AppStore.sync()
             await refreshEntitlements()
             statusMessage = isPro ? "SchedAI Pro was restored." : "No active SchedAI Pro subscription was found."
+        } catch StoreKitError.userCancelled {
+            // The person closed the Apple Account sheet; nothing to report.
         } catch {
             statusMessage = "Purchases could not be restored. Please try again."
         }
@@ -237,15 +248,59 @@ final class SubscriptionManager: ObservableObject {
     }
 
     private func loadProducts() async -> [Product] {
-        do {
-            let loaded = try await Product.products(for: SchedAIProduct.allCases.map(\.rawValue))
-            return loaded.sorted { lhs, rhs in
-                if lhs.price == rhs.price { return lhs.id < rhs.id }
-                return lhs.price < rhs.price
+        let requestedIDs = Set(SchedAIProduct.allCases.map(\.rawValue))
+
+        for attempt in 1...3 {
+            do {
+                let loaded = try await Product.products(for: requestedIDs)
+                guard !loaded.isEmpty else {
+                    Self.logger.error("StoreKit returned zero subscription products on attempt \(attempt)")
+                    if attempt < 3 {
+                        try? await Task.sleep(nanoseconds: UInt64(attempt) * 700_000_000)
+                    }
+                    continue
+                }
+
+                let loadedIDs = Set(loaded.map(\.id))
+                let missingIDs = requestedIDs.subtracting(loadedIDs)
+                if !missingIDs.isEmpty {
+                    Self.logger.error("StoreKit did not return configured products: \(missingIDs.sorted().joined(separator: ", "), privacy: .public)")
+                }
+
+                productLoadError = nil
+                if statusMessage == Self.productLoadFailureMessage {
+                    statusMessage = nil
+                }
+                return loaded.sorted { lhs, rhs in
+                    let lhsDays = Self.periodLengthInDays(lhs)
+                    let rhsDays = Self.periodLengthInDays(rhs)
+                    if lhsDays == rhsDays { return lhs.id < rhs.id }
+                    return lhsDays < rhsDays
+                }
+            } catch {
+                Self.logger.error("StoreKit product request failed on attempt \(attempt): \(error.localizedDescription, privacy: .public)")
+                if attempt < 3 {
+                    try? await Task.sleep(nanoseconds: UInt64(attempt) * 700_000_000)
+                }
             }
-        } catch {
-            statusMessage = "Subscription options are temporarily unavailable."
-            return []
+        }
+
+        // The paywall shows this inline with a Try Again button; no pop-up alert.
+        productLoadError = Self.productLoadFailureMessage
+        return []
+    }
+
+    private static let productLoadFailureMessage = "Subscription options could not be loaded. Check your connection and try again."
+
+    /// Orders plans weekly, monthly, annual regardless of price.
+    private static func periodLengthInDays(_ product: Product) -> Int {
+        guard let period = product.subscription?.subscriptionPeriod else { return Int.max }
+        switch period.unit {
+        case .day: return period.value
+        case .week: return period.value * 7
+        case .month: return period.value * 30
+        case .year: return period.value * 365
+        @unknown default: return Int.max
         }
     }
 
