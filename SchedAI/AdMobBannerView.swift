@@ -24,9 +24,39 @@ final class AdMobController: ObservableObject {
     private func startAdsIfNeeded() {
         guard !hasStartedAds else { return }
         hasStartedAds = true
+        Self.applyRequestConfiguration()
         MobileAds.shared.start()
         canRequestAds = true
     }
+
+    /// SchedAI does not request App Tracking Transparency, so every ad request is
+    /// non-personalized and limited to content suitable for the app's 4+ rating.
+    static func applyRequestConfiguration() {
+        let configuration = MobileAds.shared.requestConfiguration
+        configuration.maxAdContentRating = .general
+        configuration.publisherPrivacyPersonalizationState = .disabled
+    }
+
+    /// True when Google's consent framework requires an in-app way to change ad choices
+    /// (for example, for users in the EEA, UK, or Switzerland).
+    static var privacyOptionsRequired: Bool {
+        ConsentInformation.shared.privacyOptionsRequirementStatus == .required
+    }
+
+    static func presentPrivacyOptions() async throws {
+        try await ConsentForm.presentPrivacyOptionsForm(from: nil)
+    }
+
+    static let reportAdURL: URL = {
+        var components = URLComponents()
+        components.scheme = "mailto"
+        components.path = "schedaisupport@gmail.com"
+        components.queryItems = [
+            URLQueryItem(name: "subject", value: "Report an ad"),
+            URLQueryItem(name: "body", value: "Describe the ad and when you saw it:\n\n")
+        ]
+        return components.url ?? URL(string: "mailto:schedaisupport@gmail.com")!
+    }()
 }
 
 struct AdMobBannerView: View {
@@ -50,6 +80,7 @@ private struct BannerViewContainer: UIViewRepresentable {
     func makeUIView(context: Context) -> BannerView {
         let banner = BannerView(adSize: adSize)
         banner.adUnitID = adUnitID
+        AdMobController.applyRequestConfiguration()
         banner.load(Request())
         return banner
     }
