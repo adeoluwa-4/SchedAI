@@ -16,12 +16,14 @@ enum OnDeviceTaskParser {
 
         #if canImport(FoundationModels)
         if #available(iOS 26.0, macOS 26.0, *) {
-            return await FoundationModelsTaskParser.extractTasks(
-                from: trimmed,
-                now: now,
-                planningDate: planningDate,
-                offlinePreview: offlinePreview
-            )
+            return await withTimeout(seconds: onDeviceTimeoutSeconds) {
+                await FoundationModelsTaskParser.extractTasks(
+                    from: trimmed,
+                    now: now,
+                    planningDate: planningDate,
+                    offlinePreview: offlinePreview
+                )
+            }
         }
         #endif
 
@@ -36,20 +38,66 @@ enum OnDeviceTaskParser {
     ) async -> [TaskDraft]? {
         let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
         guard !trimmed.isEmpty else { return nil }
+        // Without Apple's managed entitlement, FoundationModels terminates the app
+        // (fatal error, not a thrown error) when a PCC session is created.
+        guard privateCloudComputeEntitled else { return nil }
 
         #if canImport(FoundationModels) && compiler(>=6.3)
         if #available(iOS 27.0, macOS 27.0, *) {
-            return await FoundationModelsTaskParser.extractTasks(
-                from: trimmed,
-                now: now,
-                planningDate: planningDate,
-                offlinePreview: offlinePreview,
-                usePrivateCloudCompute: true
-            )
+            return await withTimeout(seconds: privateCloudTimeoutSeconds) {
+                await FoundationModelsTaskParser.extractTasks(
+                    from: trimmed,
+                    now: now,
+                    planningDate: planningDate,
+                    offlinePreview: offlinePreview,
+                    usePrivateCloudCompute: true
+                )
+            }
         }
         #endif
 
         return nil
+    }
+
+    /// Set to true only after Apple grants `com.apple.developer.private-cloud-compute`
+    /// to this App ID and the entitlement is added to SchedAI.entitlements.
+    static let privateCloudComputeEntitled = false
+
+    /// Upper bounds so a slow or stalled model never leaves "Making plan..." up indefinitely.
+    /// When a limit is hit, the caller falls back to the next parser (ultimately offline).
+    static let onDeviceTimeoutSeconds: Double = 15
+    static let privateCloudTimeoutSeconds: Double = 15
+
+    static func withTimeout<T>(
+        seconds: Double,
+        operation: @escaping @MainActor () async -> T?
+    ) async -> T? {
+        await withCheckedContinuation { (continuation: CheckedContinuation<T?, Never>) in
+            let gate = TimeoutGate()
+            let work = Task { @MainActor in
+                let result = await operation()
+                guard gate.claim() else { return }
+                continuation.resume(returning: result)
+            }
+            Task { @MainActor in
+                try? await Task.sleep(nanoseconds: UInt64(seconds * 1_000_000_000))
+                guard gate.claim() else { return }
+                work.cancel()
+                continuation.resume(returning: nil)
+            }
+        }
+    }
+}
+
+@MainActor
+private final class TimeoutGate {
+    private var finished = false
+
+    /// Returns true only for the first caller, so the continuation resumes exactly once.
+    func claim() -> Bool {
+        guard !finished else { return false }
+        finished = true
+        return true
     }
 }
 
@@ -151,7 +199,7 @@ private enum FoundationModelsTaskParser {
         case .onDeviceParser:
             role = "private on-device Apple Intelligence parser"
         case .privateCloudPlanner:
-            role = "private Apple Planner AI second brain running through Private Cloud Compute"
+            role = "private planning assistant running through Apple Private Cloud Compute"
         }
 
         return """
