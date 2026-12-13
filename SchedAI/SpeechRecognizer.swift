@@ -128,6 +128,16 @@ final class SpeechRecognizer: NSObject, ObservableObject {
         let inputNode = audioEngine.inputNode
         let format = inputNode.outputFormat(forBus: 0)
 
+        // Installing a tap with an invalid format raises an Objective-C exception that
+        // cannot be caught, so bail out cleanly when no usable microphone input exists.
+        guard format.sampleRate > 0, format.channelCount > 0 else {
+            request = nil
+            recognitionSessionID = UUID()
+            try? AVAudioSession.sharedInstance().setActive(false, options: .notifyOthersOnDeactivation)
+            errorMessage = "No microphone input is available right now. Check that a microphone is connected and not in use by another app."
+            return
+        }
+
         inputNode.removeTap(onBus: 0)
         inputNode.installTap(onBus: 0, bufferSize: 1024, format: format) { buffer, _ in
             audioRequest.append(buffer)
@@ -222,7 +232,6 @@ final class SpeechRecognizer: NSObject, ObservableObject {
         let session = AVAudioSession.sharedInstance()
         try session.setCategory(.record, mode: .measurement, options: [.duckOthers])
         try? session.setPreferredInputNumberOfChannels(1)
-        try? session.setPreferredSampleRate(44_100)
         try session.setActive(true, options: .notifyOthersOnDeactivation)
     }
 }
