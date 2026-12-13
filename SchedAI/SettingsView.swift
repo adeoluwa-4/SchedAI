@@ -101,7 +101,6 @@ struct SettingsView: View {
     @State private var signInMessage: String? = nil
     @State private var presentedSheet: SettingsSheet? = nil
 #if canImport(AuthenticationServices)
-    @State private var appleSignIn = AppleIDSignInCoordinator()
 #endif
 
     var body: some View {
@@ -150,7 +149,7 @@ struct SettingsView: View {
             } message: {
                 Text(app.calendarSyncMessage ?? "")
             }
-            .alert("Sign in", isPresented: Binding(
+            .alert("SchedAI", isPresented: Binding(
                 get: { signInMessage != nil },
                 set: { if !$0 { signInMessage = nil } }
             )) {
@@ -251,27 +250,6 @@ struct SettingsView: View {
                         .foregroundStyle(.secondary)
                         .fixedSize(horizontal: false, vertical: true)
                     
-#if canImport(AuthenticationServices)
-                    if (app.userDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
-                        Button {
-                            signInWithApple()
-                        } label: {
-                            HStack(spacing: 6) {
-                                Image(systemName: "person.badge.key")
-                                    .font(.system(size: 12, weight: .semibold))
-                                Text("Use Apple name locally")
-                                    .font(.system(size: 14, weight: .semibold, design: .rounded))
-                            }
-                            .padding(.horizontal, 14)
-                            .padding(.vertical, 8)
-                            .background(
-                                Capsule().fill(Color.brandBlue.opacity(scheme == .dark ? 0.16 : 0.12))
-                            )
-                        }
-                        .buttonStyle(.plain)
-                        .foregroundStyle(Color.brandBlue)
-                    }
-#endif
                 }
                 
                 Spacer()
@@ -470,14 +448,15 @@ struct SettingsView: View {
                 if (app.userDisplayName?.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ?? true) {
                     SettingsDivider()
 
-                    SettingsActionRow(
-                        icon: "person.badge.key",
-                        title: "Use Apple Name Locally",
-                        subtitle: "Optional local personalization only",
-                        color: Color.brandBlue
-                    ) {
-                        signInWithApple()
+                    VStack(alignment: .leading, spacing: 10) {
+                        Text("Optional: share your Apple name for local personalization only.")
+                            .font(.system(size: 14, weight: .medium, design: .rounded))
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                        appleNameButton
+                            .frame(maxWidth: .infinity)
                     }
+                    .padding(.vertical, 6)
                 }
 #endif
             }
@@ -706,7 +685,7 @@ struct SettingsView: View {
                     icon: app.showTaskTitlesInWidget ? "eye" : "eye.slash",
                     title: "Always Show Titles in Widgets",
                     subtitle: app.showTaskTitlesInWidget
-                        ? "Widgets show task names on the Home Screen and Lock Screen"
+                        ? "Widgets show task names on the Home Screen"
                         : "Widgets hide task names behind private placeholders",
                     isOn: $app.showTaskTitlesInWidget,
                     color: .teal
@@ -732,6 +711,25 @@ struct SettingsView: View {
                     color: .teal
                 ) {
                     openURL(LegalLinks.privacy)
+                }
+
+                if !subscriptions.isPro, AdMobController.privacyOptionsRequired {
+                    SettingsDivider()
+
+                    SettingsActionRow(
+                        icon: "megaphone",
+                        title: "Ad Privacy Choices",
+                        subtitle: "Review or change your advertising consent",
+                        color: .teal
+                    ) {
+                        Task {
+                            do {
+                                try await AdMobController.presentPrivacyOptions()
+                            } catch {
+                                signInMessage = "Ad privacy choices could not be opened. Please try again."
+                            }
+                        }
+                    }
                 }
             }
         }
@@ -766,6 +764,17 @@ struct SettingsView: View {
                 color: .gray
             ) {
                 openURL(LegalLinks.terms)
+            }
+
+            SettingsDivider()
+
+            SettingsActionRow(
+                icon: "exclamationmark.bubble",
+                title: "Report an Ad",
+                subtitle: "Tell us about an inappropriate or misleading ad",
+                color: .gray
+            ) {
+                openURL(AdMobController.reportAdURL)
             }
         }
     }
@@ -870,10 +879,24 @@ struct SettingsView: View {
     }
 
 #if canImport(AuthenticationServices)
-    private func signInWithApple() {
-        appleSignIn.start { result in
+    private var appleNameButton: some View {
+        SignInWithAppleButton(.continue) { request in
+            request.requestedScopes = [.fullName]
+        } onCompletion: { result in
+            handleAppleName(result)
+        }
+        .signInWithAppleButtonStyle(scheme == .dark ? .white : .black)
+        .frame(height: 44)
+        .clipShape(Capsule())
+    }
+
+    private func handleAppleName(_ result: Result<ASAuthorization, Error>) {
             switch result {
-            case .success(let credential):
+            case .success(let authorization):
+                guard let credential = authorization.credential as? ASAuthorizationAppleIDCredential else {
+                    signInMessage = "Apple name sharing was cancelled or failed."
+                    return
+                }
                 if let fullName = credential.fullName {
                     let formatter = PersonNameComponentsFormatter()
                     let name = formatter.string(from: fullName).trimmingCharacters(in: .whitespacesAndNewlines)
@@ -885,10 +908,10 @@ struct SettingsView: View {
                 } else {
                     signInMessage = "Apple only shares the name once. SchedAI uses it only for local personalization on this device."
                 }
-            case .failure:
-                signInMessage = "Apple name sharing was cancelled or failed."
+            case .failure(let error):
+                if (error as? ASAuthorizationError)?.code == .canceled { return }
+                signInMessage = "Apple name sharing failed. Please try again."
             }
-        }
     }
 #endif
 }
@@ -1448,44 +1471,3 @@ private struct SettingsCalendarDestinationRow: View {
         destinations.first { $0.id == selected }
     }
 }
-
-#if canImport(AuthenticationServices)
-private final class AppleIDSignInCoordinator: NSObject, ASAuthorizationControllerDelegate, ASAuthorizationControllerPresentationContextProviding {
-    private var completion: ((Result<ASAuthorizationAppleIDCredential, Error>) -> Void)?
-    private var controller: ASAuthorizationController?
-
-    func start(completion: @escaping (Result<ASAuthorizationAppleIDCredential, Error>) -> Void) {
-        self.completion = completion
-        let request = ASAuthorizationAppleIDProvider().createRequest()
-        request.requestedScopes = [.fullName]
-        let controller = ASAuthorizationController(authorizationRequests: [request])
-        controller.delegate = self
-        controller.presentationContextProvider = self
-        self.controller = controller
-        controller.performRequests()
-    }
-
-    func authorizationController(controller: ASAuthorizationController, didCompleteWithAuthorization authorization: ASAuthorization) {
-        if let credential = authorization.credential as? ASAuthorizationAppleIDCredential {
-            completion?(.success(credential))
-        }
-        self.controller = nil
-    }
-
-    func authorizationController(controller: ASAuthorizationController, didCompleteWithError error: Error) {
-        completion?(.failure(error))
-        self.controller = nil
-    }
-
-    func presentationAnchor(for controller: ASAuthorizationController) -> ASPresentationAnchor {
-        #if canImport(UIKit)
-        let scenes = UIApplication.shared.connectedScenes.compactMap { $0 as? UIWindowScene }
-        let activeScene = scenes.first { $0.activationState == .foregroundActive } ?? scenes.first
-        let window = activeScene?.windows.first { $0.isKeyWindow } ?? activeScene?.windows.first
-        return window ?? UIWindow()
-        #else
-        return ASPresentationAnchor()
-        #endif
-    }
-}
-#endif
