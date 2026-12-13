@@ -58,7 +58,16 @@ struct OfflineNLP {
 
         // Number words in time/duration contexts
         static let timeContextRegex = try! NSRegularExpression(pattern: #"(?i)\b(at|around|about|near|by|from|to|until|till|between)\s+(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\b"#)
-        static let durationWordRegex = try! NSRegularExpression(pattern: #"(?i)\b(?:for|take|takes|lasting|lasts|last|about|around)?\s*(one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve)\s+(hours?|hrs?|h|minutes?|mins?|m)\b"#)
+        static let durationWordRegex = try! NSRegularExpression(pattern: #"(?i)\b(?:for|take|takes|lasting|lasts|last|about|around)?\s*((?:twenty|thirty|forty|fifty|sixty|seventy|eighty|ninety)(?:[\s-]+(?:one|two|three|four|five|six|seven|eight|nine))?|one|two|three|four|five|six|seven|eight|nine|ten|eleven|twelve|thirteen|fourteen|fifteen|sixteen|seventeen|eighteen|nineteen)\s+(hours?|hrs?|h|minutes?|mins?|m)\b"#)
+        static let durationNumberWords = numberWordMap.merging([
+            "thirteen": 13, "fourteen": 14, "fifteen": 15, "sixteen": 16,
+            "seventeen": 17, "eighteen": 18, "nineteen": 19, "twenty": 20,
+            "thirty": 30, "forty": 40, "fifty": 50, "sixty": 60,
+            "seventy": 70, "eighty": 80, "ninety": 90
+        ]) { _, new in new }
+        static let monthNamePattern = #"jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|jun(?:e)?|jul(?:y)?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?"#
+        static let monthOrdinalWordRegex = try! NSRegularExpression(pattern: #"(?i)\b("# + monthNamePattern + #")\s+(?:the\s+)?("# + ordinalDayWordPattern + #")\b"#)
+        static let ordinalMonthWordRegex = try! NSRegularExpression(pattern: #"(?i)\b(?:the\s+)?("# + ordinalDayWordPattern + #")\s+(?:of\s+)?("# + monthNamePattern + #")\b"#)
 
         // Chunking
         static let primaryChunkDelimiterRegex = try! NSRegularExpression(
@@ -1154,7 +1163,7 @@ struct OfflineNLP {
         s = s.replacingOccurrences(of: #"(\d)\s*;\s*(\d{2})"#, with: "$1:$2", options: .regularExpression)
 
         // Convert "7.30" -> "7:30"
-        s = s.replacingOccurrences(of: #"(?i)\b(\d{1,2})\s*\.\s*(\d{2})\b"#, with: "$1:$2", options: .regularExpression)
+        s = s.replacingOccurrences(of: #"(?i)\b(\d{1,2})\s*\.\s*(\d{2})(?=\s*(?:am|pm)\b|\b)"#, with: "$1:$2", options: .regularExpression)
 
         // Normalize "a.m." / "p.m." to am/pm
         s = s.replacingOccurrences(of: #"(?i)\ba\.?\s*m\.?\b"#, with: "am", options: .regularExpression)
@@ -1181,6 +1190,10 @@ struct OfflineNLP {
         s = s.replacingOccurrences(of: #"(?i)\b(?:an?|one)\s+hour\s+and\s+a\s+half\b"#, with: "1.5 hours", options: .regularExpression)
         s = s.replacingOccurrences(of: #"(?i)\b(?:an?|one)\s+and\s+a\s+half\s+hours?\b"#, with: "1.5 hours", options: .regularExpression)
 
+        // Resolve complete duration phrases before individual words become digits.
+        s = replaceNumberWordsInDurationContexts(s)
+        s = normalizeSpokenMonthDays(s)
+
         let numberWords: [String: String] = [
             "one": "1", "two": "2", "three": "3", "four": "4", "five": "5",
             "six": "6", "seven": "7", "eight": "8", "nine": "9", "ten": "10",
@@ -1193,8 +1206,6 @@ struct OfflineNLP {
         // Convert spelled-out hours in time contexts: "at six", "from three", etc
         s = replaceNumberWordsInTimeContexts(s)
 
-        // Convert spelled-out duration numbers: "two hours", "three minutes"
-        s = replaceNumberWordsInDurationContexts(s)
         s = s.replacingOccurrences(
             of: #"(?i)\b(?:head|heading)\s+out\s+(?:the\s+)?house\s+by\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)\s+to\s+go\s+to\s+church\s+be\s+back\s+home\s+(?:around|about|near|by|at)\s+(\d{1,2}(?::\d{2})?\s*(?:am|pm)?)"#,
             with: "church from $1 to $2",
@@ -1297,7 +1308,7 @@ struct OfflineNLP {
 
     private static func replaceNumberWordsInDurationContexts(_ input: String) -> String {
         var s = input
-        let map = Cache.numberWordMap
+        let map = Cache.durationNumberWords
         let r = Cache.durationWordRegex
 
         let ns = s as NSString
@@ -1305,12 +1316,31 @@ struct OfflineNLP {
         for m in matches {
             let word = ns.substring(with: m.range(at: 1)).lowercased()
             let unit = ns.substring(with: m.range(at: 2))
-            if let n = map[word] {
+            let parts = word.split(whereSeparator: { $0 == " " || $0 == "-" }).map(String.init)
+            let values = parts.compactMap { map[$0] }
+            if values.count == parts.count, !values.isEmpty {
+                let n = values.reduce(0, +)
                 s = (s as NSString).replacingCharacters(in: m.range, with: "\(n) \(unit)")
             }
         }
 
         return s
+    }
+
+    private static func normalizeSpokenMonthDays(_ input: String) -> String {
+        var result = input
+        for (regex, monthGroup, dayGroup) in [
+            (Cache.monthOrdinalWordRegex, 1, 2),
+            (Cache.ordinalMonthWordRegex, 2, 1)
+        ] {
+            let source = result as NSString
+            for match in regex.matches(in: result, range: NSRange(location: 0, length: source.length)).reversed() {
+                guard let day = ordinalDayNumber(from: source.substring(with: match.range(at: dayGroup))) else { continue }
+                let month = source.substring(with: match.range(at: monthGroup))
+                result = (result as NSString).replacingCharacters(in: match.range, with: "\(month) \(day)")
+            }
+        }
+        return result
     }
 
     private static func collapseRepeatedWords(in input: String) -> String {
